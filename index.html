@@ -398,14 +398,31 @@ function saySequence(items, i) {
   const it = items[i];
   speak(it.text, it.lang, it.rate, () => setTimeout(() => saySequence(items, i+1), it.gap || 250));
 }
+/* ★ 统一的中文释义清洗：去掉词性标注，只保留纯中文释义用于语音播报
+   覆盖：开头词性(n./v./adj./vi./vt./modal v.等)、多义项中间词性(；v.)、
+   括号内纯词性标注((n.)/(vi.))，同时保留括号里的中文补充说明 */
+function cleanMeaningForSpeech(m) {
+  if (!m) return '';
+  let s = String(m);
+  // 词性标记词表（长词在前，避免 vt. 被 v. 先截断）
+  const pos = 'modal v\\.|vi\\.|vt\\.|adj\\.|adv\\.|prep\\.|conj\\.|pron\\.|int\\.|num\\.|art\\.|abbr\\.|pl\\.|n\\.|v\\.';
+  // 1) 去掉括号内"纯词性"标注，如 (n.) (vi.) (modal v.)；保留含中文的括号
+  s = s.replace(new RegExp('[（(]\\s*(?:' + pos + ')\\s*[)）]', 'gi'), '');
+  // 2) 去掉开头及各分句分隔符后的词性标注，如 "n. 钥匙"、"；v. 锁上"、"；adj. 快乐的"
+  //    多义项之间保留统一的中文停顿符「、」，避免义项黏连（用普通捕获组，兼容旧版 Safari）
+  s = s.replace(new RegExp('(^|[；;、,，])\\s*(?:(?:' + pos + ')\\s*)+', 'gi'),
+    (_full, sep) => (sep ? '、' : ''));
+  // 3) 清理残留的多余空白、重复分隔符与孤立标点
+  s = s.replace(/[、，,]{2,}/g, '、').replace(/\s{2,}/g, ' ')
+      .replace(/^[；;、,，.。\s]+/, '').replace(/[；;、,，\s]+$/, '').trim();
+  return s;
+}
 let rehearsing = false;
 function speakItem(w) {
   const lang = $('accent').value, rate = parseFloat($('rate').value), times = parseInt($('repeat').value);
   if ($('qType').value === 'zh') {
-    // ★ 修改点1：去掉词性标注，只播纯中文释义
-    const cleanMeaning = w.meaning
-      .replace(/^(n\.|v\.|adj\.|adv\.|int\.|prep\.|conj\.|pron\.|vi\.|vt\.|modal\s+v\.|pl\.|abbr\.)\s*/i, '')
-      .replace(/[（(].*?[)）]/g, '').trim();
+    // ★ 只播报纯中文释义，去掉 n./v./adj. 等词性标注
+    const cleanMeaning = cleanMeaningForSpeech(w.meaning) || w.meaning;
     const items = [];
     for (let i = 0; i < times; i++) items.push({ text: cleanMeaning, lang: 'zh-CN', rate: 0.95, gap: 350 });
     items.push({ text: w.word, lang: lang, rate: rate, gap: 0 });
@@ -520,11 +537,8 @@ function speechSeconds(w) {
   const rate = parseFloat($('rate').value) || 0.85, t = parseInt($('repeat').value);
   const word = w.word || w;
   if ($('qType').value === 'zh') {
-    // ★ 修改点2：用清洗后的纯中文释义长度来估算语音时长，进度条更准确
-    const cleanMeaning = (w.meaning || '')
-      .replace(/^(n\.|v\.|adj\.|adv\.|int\.|prep\.|conj\.|pron\.|vi\.|vt\.|modal\s+v\.|pl\.|abbr\.)\s*/i, '')
-      .replace(/[（(].*?[)）]/g, '').trim();
-    const ml = cleanMeaning.length;
+    // ★ 用清洗后的纯中文释义长度估算语音时长，进度条更准确
+    const ml = (cleanMeaningForSpeech(w.meaning) || w.meaning || '').length;
     return (ml * 0.32 / 0.95 + 0.9) * t + word.length * 0.14 / rate + 0.6;
   }
   return word.replace(/[^A-Za-z ]/g, '').length * 0.34 * t / rate + t * 0.45;
@@ -683,7 +697,7 @@ function speakTodayWrong() {
   const list = Object.values(wrongSet).filter(w => new Date(w.ts).toDateString() === new Date().toDateString());
   if (!list.length) return alert('今天还没有错词 👍');
   saySequence(list.flatMap(w => [{ text: w.word, lang: $('accent').value, rate: 0.85, gap: 300 },
-                                 { text: w.meaning, lang: 'zh-CN', rate: 0.95, gap: 700 }]));
+                                 { text: cleanMeaningForSpeech(w.meaning) || w.meaning, lang: 'zh-CN', rate: 0.95, gap: 700 }]));
 }
 
 /* ================= 预览 / 选择单词 ================= */
