@@ -456,14 +456,13 @@ function revealAnswer() {
 function bumpMastery(word, delta) { const e = wrongSet[word]; if(!e) return; e.streak = Math.max(0,(e.streak||0)+delta); if(e.streak>=2){delete wrongSet[word];addMastered(word);}else saveWrong(); }
 function markWrong(w) { const e = wrongSet[w.word] || {word:w.word,meaning:w.meaning,unit:w.unit,count:0,streak:0,ts:0}; e.count=(e.count||0)+1; e.ts=Date.now(); e.meaning=w.meaning; e.unit=w.unit; wrongSet[w.word]=e; saveWrong(); }
 
-/* ★ 键盘事件：空格插入空格、Enter提交、字母输入 */
 document.addEventListener('keydown', e => {
   if($('runView').classList.contains('hidden')) return;
   const el = $('answer');
-  if(e.key === ' ' && document.activeElement === el && !el.readOnly) { e.preventDefault(); const s=el.selectionStart,e=el.selectionEnd; el.value=el.value.slice(0,s)+' '+el.value.slice(e); el.selectionStart=el.selectionEnd=s+1; return; }
+  if(e.key === ' ' && document.activeElement === el && !el.readOnly) { e.preventDefault(); const s=el.selectionStart,ed=el.selectionEnd; el.value=el.value.slice(0,s)+' '+el.value.slice(ed); el.selectionStart=el.selectionEnd=s+1; return; }
   if(e.key === 'Enter') { e.preventDefault(); if(pendingNext){pendingNext=false;idx++;nextWord(false);} else if(revealReady()){idx++;nextWord(false);} else revealAnswer(); }
-  if(e.key === 'Backspace' && document.activeElement === el && !el.readOnly) { e.preventDefault(); const s=el.selectionStart,e=el.selectionEnd; if(s===e&&s>0){el.value=el.value.slice(0,s-1)+el.value.slice(e);el.selectionStart=el.selectionEnd=s-1;} else if(s!==e){el.value=el.value.slice(0,s)+el.value.slice(e);el.selectionStart=el.selectionEnd=s;} }
-  else if(/^[a-zA-Z']$/.test(e.key) && document.activeElement === el && !el.readOnly) { e.preventDefault(); const s=el.selectionStart,e=el.selectionEnd; el.value=el.value.slice(0,s)+e.key.toLowerCase()+el.value.slice(e); el.selectionStart=el.selectionEnd=s+1; }
+  if(e.key === 'Backspace' && document.activeElement === el && !el.readOnly) { e.preventDefault(); const s=el.selectionStart,ed=el.selectionEnd; if(s===ed&&s>0){el.value=el.value.slice(0,s-1)+el.value.slice(ed);el.selectionStart=el.selectionEnd=s-1;} else if(s!==ed){el.value=el.value.slice(0,s)+el.value.slice(ed);el.selectionStart=el.selectionEnd=s;} }
+  else if(/^[a-zA-Z']$/.test(e.key) && document.activeElement === el && !el.readOnly) { e.preventDefault(); const s=el.selectionStart,ed=el.selectionEnd; el.value=el.value.slice(0,s)+e.key.toLowerCase()+el.value.slice(ed); el.selectionStart=el.selectionEnd=s+1; }
 });
 
 function revealReady() { const o = queue[idx]; return o && (o.state==='right' || $('answer').readOnly); }
@@ -481,17 +480,60 @@ function finishRun() {
   $('doneWrongBtn').classList.toggle('hidden', !misses.length); updateCounts(); show('doneView'); speak(rate>=90?'太棒了':'继续加油','zh-CN',0.95);
 }
 
+/* ================= 错词本（修复筛选单元点击问题） ================= */
 let wrongFilter = '';
+
 function showWrongBook() {
-  loadStore(); const units = [...new Set(Object.values(wrongSet).map(w=>w.unit))]; wrongFilter = units.includes($('unitSel').value)?$('unitSel').value:'';
-  $('unitChips').innerHTML = `<span class="chip ${wrongFilter?'':'on'}" onclick="setWrongFilter('')">全部</span>` + units.map(u=>`<span class="chip ${wrongFilter===u?'on':''}" onclick="setWrongFilter('${u}')">${u}</span>`).join('');
-  $('statTotal').textContent = wrongCount(); $('statToday').textContent = Object.values(wrongSet).filter(w=>new Date(w.ts).toDateString()===new Date().toDateString()).length; $('statMastered').textContent = getMastered().length; renderWrongList(); show('wrongView');
+  loadStore();
+  const units = [...new Set(Object.values(wrongSet).map(w => w.unit))];
+  // ★ 修复：只在 wrongFilter 对应的单元已不存在于错词本时才重置为空
+  // 不再强制锁定到 unitSel.value，让用户自由切换筛选
+  if (wrongFilter && !units.includes(wrongFilter)) wrongFilter = '';
+  // 如果当前没有筛选且有错词，默认显示"全部"
+  if (!wrongFilter && units.length) wrongFilter = '';
+  renderUnitChips(units);
+  $('statTotal').textContent = wrongCount();
+  $('statToday').textContent = Object.values(wrongSet).filter(w => new Date(w.ts).toDateString() === new Date().toDateString()).length;
+  $('statMastered').textContent = getMastered().length;
+  renderWrongList();
+  show('wrongView');
 }
-function setWrongFilter(u) { wrongFilter = u; showWrongBook(); }
+
+function renderUnitChips(units) {
+  // ★ 修复：用事件委托绑定，避免内联 onclick 引号转义问题
+  let html = `<span class="chip ${wrongFilter === '' ? 'on' : ''}" data-unit="">全部</span>`;
+  units.forEach(u => { html += `<span class="chip ${wrongFilter === u ? 'on' : ''}" data-unit="${u.replace(/"/g, '&quot;')}">${u}</span>`; });
+  $('unitChips').innerHTML = html;
+}
+
+// ★ 事件委托：点击芯片筛选单元
+$('unitChips').addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  wrongFilter = chip.dataset.unit || '';
+  // 更新芯片高亮
+  $('unitChips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === chip));
+  renderWrongList();
+});
+
 function renderWrongList() {
-  let list = Object.values(wrongSet); if(wrongFilter) list = list.filter(w=>w.unit===wrongFilter);
-  const sort = $('wrongSort').value; list.sort((a,b)=>sort==='hot'?(b.count-a.count)||(b.ts-a.ts):sort==='new'?b.ts-a.ts:(a.unit+a.word).localeCompare(b.unit+b.word));
-  $('wrongList').innerHTML = list.length ? list.map(w=>`<div class="wrong-item"><div style="min-width:0"><div class="w">${w.word}${(w.count||0)>=3?'<span class="hot">🔥错'+w.count+'</span>':''}</div><div class="m">${w.meaning||''} · ${w.unit||''}</div></div><div class="ops"><button onclick="speak('${w.word.replace(/'/g,"\\'")}','${$('accent').value}',0.85)">🔊</button><button class="del" onclick="removeWrong('${w.word.replace(/'/g,"\\'")}')">✓</button></div></div>`).join('') : '<div class="empty">这里空空的，继续保持！</div>';
+  let list = Object.values(wrongSet);
+  if (wrongFilter) list = list.filter(w => w.unit === wrongFilter);
+  const sort = $('wrongSort').value;
+  list.sort((a,b) => sort === 'hot' ? (b.count - a.count) || (b.ts - a.ts)
+            : sort === 'new' ? b.ts - a.ts
+            : (a.unit + a.word).localeCompare(b.unit + b.word));
+  $('wrongList').innerHTML = list.length ? list.map(w => `
+    <div class="wrong-item">
+      <div style="min-width:0">
+        <div class="w">${w.word}${(w.count||0) >= 3 ? '<span class="hot">🔥错'+w.count+'</span>' : ''}</div>
+        <div class="m">${w.meaning || ''} · ${w.unit || ''}</div>
+      </div>
+      <div class="ops">
+        <button onclick="speak('${w.word.replace(/'/g,"\\'")}','${$('accent').value}',0.85)">🔊</button>
+        <button class="del" onclick="removeWrong('${w.word.replace(/'/g,"\\'")}')">✓</button>
+      </div>
+    </div>`).join('') : '<div class="empty">这里空空的，继续保持！</div>';
 }
 function removeWrong(word) { delete wrongSet[word.toLowerCase()]; addMastered(word); saveWrong(); showWrongBook(); updateCounts(); }
 function clearWrong() { if(!confirm('确定清空所有错词？')) return; wrongSet={}; saveWrong(); updateCounts(); showWrongBook(); }
