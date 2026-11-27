@@ -314,14 +314,12 @@ async function loadWords() {
   renderSetupStats();
 }
 
-/* 当前单元（含"全册"）对应的单词范围 */
 function scopedWords() {
   const u = $('unitSel').value;
   return u === ALL_KEY ? allWords : allWords.filter(w => w.unit === u);
 }
 function isAllBook() { return $('unitSel').value === ALL_KEY; }
 
-/* 手动选择：存单词小写 -> true */
 let picked = {};
 function loadPick() { try { picked = JSON.parse(localStorage.getItem(PICK_KEY) || '{}'); } catch(e) { picked = {}; } }
 function savePick() { localStorage.setItem(PICK_KEY, JSON.stringify(picked)); }
@@ -335,7 +333,6 @@ function renderSetupStats() {
   const mastered = list.filter(w => m.includes(w.word)).length;
   $('unitStat').innerHTML = `共 <b>${n}</b> 词　错词 <b style="color:#ff3b30">${wc}</b>　已掌握 <b style="color:#34c759">${mastered}</b>` +
     (n ? `　进度 ${Math.round(mastered/n*100)}%` : '');
-  const inScope = pickedWords().filter(w => isAllBook() || w.unit === $('unitSel').value);
   const cnt = Object.keys(picked).length;
   if (cnt) {
     $('pickStat').innerHTML = `✅ 已手动选择 <b>${cnt}</b> 个单词${isAllBook() ? '（全册）' : '（' + $('unitSel').value + '）'}　` +
@@ -348,7 +345,6 @@ function renderSetupStats() {
 }
 function clearPickAndRefresh() { clearPick(); renderSetupStats(); }
 
-/* 切换单元/全册 → 清除手动选择，回到默认模式 */
 function onUnitChange() {
   localStorage.setItem(UNIT_KEY, $('unitSel').value);
   if (Object.keys(picked).length) { clearPick(); }
@@ -356,7 +352,6 @@ function onUnitChange() {
   renderSetupStats();
 }
 
-/* streak 连续天数 */
 function updateStreak() {
   const days = [...new Set(session.map(s => s.d))];
   let streak = 0; const d = new Date();
@@ -367,13 +362,12 @@ function updateStreak() {
   $('streak').textContent = streak;
 }
 
-/* ================= 语音（修复版） ================= */
+/* ================= 语音 ================= */
 let voices = [];
 function loadVoices() { voices = speechSynthesis.getVoices(); }
 speechSynthesis.onvoiceschanged = loadVoices;
 loadVoices();
 
-// ★ 修复：全局序列号，防止旧语音回调继续执行
 let currentSeqId = 0;
 let rehearsing = false;
 
@@ -400,24 +394,21 @@ function speak(text, lang, rate, onend) {
 
 function saySequence(items, i) {
   i = i || 0;
-  // ★ 修复：捕获当前序列号
   const seqId = currentSeqId;
   if (i >= items.length) return;
   const it = items[i];
   speak(it.text, it.lang, it.rate, () => {
-    // ★ 修复：如果序列号已变更，不再继续递归
     if (seqId !== currentSeqId) return;
     setTimeout(() => { if (seqId === currentSeqId) saySequence(items, i+1); }, it.gap || 250);
   });
 }
 
 function stopSpeech() {
-  currentSeqId++; // ★ 修复：递增序列号，使所有旧回调失效
+  currentSeqId++;
   speechSynthesis.cancel();
   rehearsing = false;
 }
 
-// ★ 新增：清洗中文释义，只保留纯中文部分（复用之前的逻辑）
 function cleanMeaningForSpeech(meaning) {
   if (!meaning) return '';
   return meaning
@@ -431,7 +422,7 @@ function cleanMeaningForSpeech(meaning) {
 
 function speakItem(w) {
   const lang = $('accent').value, rate = parseFloat($('rate').value), times = parseInt($('repeat').value);
-  currentSeqId++; // ★ 修复：新语音序列开始，旧序列自动失效
+  currentSeqId++;
   if ($('qType').value === 'zh') {
     const cleanMeaning = cleanMeaningForSpeech(w.meaning);
     const items = [];
@@ -449,7 +440,6 @@ function speakItem(w) {
 function spellOut(word) {
   const clean = word.replace(/[^A-Za-z' ]/g, '');
   const letters = clean.includes(' ') ? clean : clean.split('').join(' ');
-  // ★ 修复：使用递增序列号，确保 spellOut 也能被 stopSpeech 取消
   currentSeqId++;
   saySequence([{ text: letters, lang: $('accent').value, rate: 0.7, gap: 300 },
                { text: word, lang: $('accent').value, rate: 0.8, gap: 0 }]);
@@ -464,8 +454,11 @@ function testVoice() {
 }
 
 /* ================= 流程 ================= */
+// ★ 新增：等待确认进入下一词的状态
+let pendingNext = false;
+
 function show(id) { ['setupView','runView','doneView','wrongView','allView','pickView'].forEach(v => $(v).classList.toggle('hidden', v !== id)); window.scrollTo(0, 0); }
-function showSetup() { stopSpeech(); loadWords(); loadStore(); updateCounts(); show('setupView'); }
+function showSetup() { stopSpeech(); pendingNext = false; loadWords(); loadStore(); updateCounts(); show('setupView'); }
 
 function updateCounts() {
   $('wrongCount').textContent = wrongCount();
@@ -498,7 +491,7 @@ function againSame() { beginRun(lastSession.queue.map(o => ({ w: o.w, state: 'ne
 
 function beginRun(q) {
   if (!q.length) return;
-  queue = q; idx = 0; session = [];
+  queue = q; idx = 0; session = []; pendingNext = false;
   show('runView');
   $('answer').value = ''; $('answer').className = '';
   $('keypad').classList.add('hidden');
@@ -511,6 +504,7 @@ function clearAuto() { clearTimeout(autoTimer); waitUntil = 0; $('barFill').clas
 
 function nextWord(first) {
   clearAuto();
+  pendingNext = false;
   if (idx >= queue.length) return finishRun();
   const o = queue[idx];
   $('progress').textContent = `${idx + 1} / ${queue.length}`;
@@ -570,11 +564,17 @@ function replay() {
   setTimeout(scheduleAuto, 200);
 }
 
-// ★ 修复：标记是否需要拼读（延迟执行，避免与 nextWord 冲突）
-let pendingSpellWord = null;
-
 function mainAction() {
   if (!queue[idx]) return showSetup();
+
+  // ★ 如果处于等待确认状态，执行真正的下一词
+  if (pendingNext) {
+    pendingNext = false;
+    idx++;
+    nextWord(false);
+    return;
+  }
+
   if (waitUntil && Date.now() < waitUntil) { revealAnswer(); return; }
   revealAnswer();
 }
@@ -587,63 +587,37 @@ function revealAnswer() {
   const fb = $('feedback'), box = $('correctBox');
   $('answer').readOnly = true;
   o.tries++;
+
   if (input && input === correct) {
+    // 拼写正确 → 直接标记为正确，按钮变为"下一词"
     o.state = 'right';
     fb.textContent = '✅ 正确'; fb.className = 'ok';
     box.textContent = ''; $('answer').className = 'good';
     bumpMastery(o.w.word, 1);
+    $('mainBtn').textContent = idx === queue.length - 1 ? '查看结果' : '下一词';
   } else {
+    // ★ 拼写错误或空白 → 展示结果 + 拼读 + 进入等待确认状态
     o.state = 'wrong';
     fb.textContent = input ? '❌ 写错了' : '⏭ 跳过'; fb.className = 'bad';
     box.innerHTML = `正确：<b>${o.w.word}</b> ${o.w.phonetic || ''} ${o.w.meaning}`;
     $('answer').className = 'badAni';
     markWrong(o.w);
     bumpMastery(o.w.word, -1);
-    // ★ 修复：不再用 setTimeout 直接触发 spellOut，而是标记待拼读
-    // 等用户点击"下一词"进入 nextWord 时，stopSpeech 会先取消旧序列
-    // 然后在 nextWord 的 speakItem 之后，如果需要拼读再执行
+
+    // 拼读当前单词
     if ($('spellOut').checked) {
-      pendingSpellWord = o.w.word;
+      spellOut(o.w.word);
     }
+
+    // ★ 进入等待确认状态，按钮变为"确认下一词"
+    pendingNext = true;
+    $('mainBtn').textContent = '✓ 确认下一词';
+    $('travel').textContent = '📖 请记忆正确拼写，然后点上方按钮继续';
   }
+
   session.push({ d: todayStr(), w: o.w.word, ok: o.state === 'right', t: Date.now() });
-  $('mainBtn').textContent = idx === queue.length - 1 ? '查看结果' : '下一词';
   updateCountsBar(); updateCounts();
   if ($('showHint').checked) $('hint').classList.remove('hidden');
-}
-
-// ★ 修复：在 nextWord 中处理待拼读（在 speakItem 之后）
-const _origNextWord = nextWord;
-// 重写 nextWord 以插入拼读逻辑
-function nextWord(first) {
-  clearAuto();
-  // ★ 先执行拼读（如果有待拼读的单词，在播报新词之前）
-  if (pendingSpellWord && !first) {
-    const wordToSpell = pendingSpellWord;
-    pendingSpellWord = null;
-    spellOut(wordToSpell);
-    // 拼读完成后延迟再播报新词
-    setTimeout(() => _nextWordInner(first), 2500);
-    return;
-  }
-  _nextWordInner(first);
-}
-
-function _nextWordInner(first) {
-  if (idx >= queue.length) return finishRun();
-  const o = queue[idx];
-  $('progress').textContent = `${idx + 1} / ${queue.length}`;
-  const showZh = $('qType').value === 'zh';
-  $('hint').innerHTML = showZh
-    ? `中文：${cleanMeaningForSpeech(o.w.meaning).replace(/</g,'&lt;')}`
-    : `释义：${o.w.meaning.replace(/</g,'&lt;')}<span class="phon">${o.w.phonetic || ''}</span>`;
-  $('answer').value = ''; $('answer').className = ''; $('answer').readOnly = false;
-  $('feedback').textContent = ''; $('feedback').className = '';
-  $('correctBox').textContent = ''; $('travel').textContent = '';
-  $('mainBtn').textContent = first ? '我写好了，下一个' : '下一词';
-  updateCountsBar();
-  speakItem(o.w);
-  scheduleAuto();
 }
 
 function bumpMastery(word, delta) {
@@ -664,14 +638,14 @@ document.addEventListener('keydown', e => {
   if ($('runView').classList.contains('hidden')) return;
   if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
-    if (revealReady()) { idx++; nextWord(); } else revealAnswer();
+    if (pendingNext) { pendingNext = false; idx++; nextWord(false); }
+    else if (revealReady()) { idx++; nextWord(false); }
+    else revealAnswer();
   }
 });
 function revealReady() { const o = queue[idx]; return o && (o.state === 'right' || $('answer').readOnly); }
-$('mainBtn').addEventListener('click', () => {
-  if (revealReady()) { idx++; nextWord(); } else revealAnswer();
-});
-function quitRun() { flushSession(); stopSpeech(); pendingSpellWord = null; showSetup(); }
+
+function quitRun() { flushSession(); stopSpeech(); pendingNext = false; showSetup(); }
 
 function flushSession() {
   if (session.length) { saveLog(); session = []; }
@@ -823,11 +797,8 @@ function pickScopeWords() {
 }
 
 function togglePick(k, on) { if (on) pickDraft[k] = true; else delete pickDraft[k]; updatePickCount(); }
-
 function pickAll() { pickScopeWords().forEach(w => pickDraft[w.word.toLowerCase()] = true); renderPickList(); }
-
 function pickClear() { pickDraft = {}; renderPickList(); }
-
 function updatePickCount() { $('pickCount').textContent = Object.keys(pickDraft).length; }
 
 function confirmPick() {
@@ -836,7 +807,6 @@ function confirmPick() {
   renderSetupStats();
   show('setupView');
 }
-
 function backToSetupFromPick() { show('setupView'); renderSetupStats(); }
 
 /* ================= 全部单词 ================= */
@@ -863,7 +833,7 @@ $('keypad').addEventListener('click', e => {
   if (el.readOnly) return;
   if (k === 'BACK') el.value = el.value.slice(0, -1);
   else if (k === 'SPACE') el.value += ' ';
-  else if (k === 'OK') { if (revealReady()) { idx++; nextWord(); } else revealAnswer(); }
+  else if (k === 'OK') { if (pendingNext) { pendingNext = false; idx++; nextWord(false); } else if (revealReady()) { idx++; nextWord(false); } else revealAnswer(); }
   else el.value += k;
 });
 document.addEventListener('keydown', e => {
