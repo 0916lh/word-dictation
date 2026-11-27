@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-transparent">
 <meta name="apple-mobile-web-app-title" content="听写">
 <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%232563eb'/><text x='50' y='68' font-size='56' text-anchor='middle' fill='white' font-family='-apple-system'>Aa</text></svg>">
 <title>英语听写 · 人教版初中</title>
@@ -335,7 +335,6 @@ function renderSetupStats() {
   const mastered = list.filter(w => m.includes(w.word)).length;
   $('unitStat').innerHTML = `共 <b>${n}</b> 词　错词 <b style="color:#ff3b30">${wc}</b>　已掌握 <b style="color:#34c759">${mastered}</b>` +
     (n ? `　进度 ${Math.round(mastered/n*100)}%` : '');
-  // 手动选择状态提示（只在所选范围内统计）
   const inScope = pickedWords().filter(w => isAllBook() || w.unit === $('unitSel').value);
   const cnt = Object.keys(picked).length;
   if (cnt) {
@@ -344,7 +343,6 @@ function renderSetupStats() {
   } else {
     $('pickStat').innerHTML = '未手动选择，将听写当前范围内的全部单词。';
   }
-  // 出题方式说明
   const mode = pickedWords().length ? '手动选词' : (isAllBook() ? '全册' : '当前单元');
   $('orderTip').textContent = `${mode} · ${$('orderSel').value === 'shuffle' ? '随机打乱顺序听写' : '按课本顺序依次听写'}`;
 }
@@ -394,18 +392,22 @@ function speak(text, lang, rate, onend) {
   setTimeout(done, Math.max(1200, text.length * (lang.startsWith('zh') ? 420 : 320) / (rate || 1) + 900));
   return true;
 }
-function saySequence(items, i) {           // items: [{text,lang,rate,gap}]
+function saySequence(items, i) {
   i = i || 0;
   if (i >= items.length) return;
   const it = items[i];
   speak(it.text, it.lang, it.rate, () => setTimeout(() => saySequence(items, i+1), it.gap || 250));
 }
 let rehearsing = false;
-function speakItem(w) {                    // 按题目类型朗读
+function speakItem(w) {
   const lang = $('accent').value, rate = parseFloat($('rate').value), times = parseInt($('repeat').value);
   if ($('qType').value === 'zh') {
+    // ★ 修改点1：去掉词性标注，只播纯中文释义
+    const cleanMeaning = w.meaning
+      .replace(/^(n\.|v\.|adj\.|adv\.|int\.|prep\.|conj\.|pron\.|vi\.|vt\.|modal\s+v\.|pl\.|abbr\.)\s*/i, '')
+      .replace(/[（(].*?[)）]/g, '').trim();
     const items = [];
-    for (let i = 0; i < times; i++) items.push({ text: w.meaning.replace(/[（(].*?[)）]/g, '').trim(), lang: 'zh-CN', rate: 0.95, gap: 350 });
+    for (let i = 0; i < times; i++) items.push({ text: cleanMeaning, lang: 'zh-CN', rate: 0.95, gap: 350 });
     items.push({ text: w.word, lang: lang, rate: rate, gap: 0 });
     rehearsing = true;
     saySequence(items);
@@ -442,7 +444,6 @@ function updateCounts() {
 
 function makeQueue(list) { return list.map(w => ({ w: w, state: 'new', tries: 0 })); }
 
-/* 听写词源：手动选择优先，否则按"单元/全册"范围取全部 */
 function dictationBase() {
   const sel = pickedWords();
   if (sel.length) return sel;
@@ -519,7 +520,11 @@ function speechSeconds(w) {
   const rate = parseFloat($('rate').value) || 0.85, t = parseInt($('repeat').value);
   const word = w.word || w;
   if ($('qType').value === 'zh') {
-    const ml = (w.meaning || '').length;
+    // ★ 修改点2：用清洗后的纯中文释义长度来估算语音时长，进度条更准确
+    const cleanMeaning = (w.meaning || '')
+      .replace(/^(n\.|v\.|adj\.|adv\.|int\.|prep\.|conj\.|pron\.|vi\.|vt\.|modal\s+v\.|pl\.|abbr\.)\s*/i, '')
+      .replace(/[（(].*?[)）]/g, '').trim();
+    const ml = cleanMeaning.length;
     return (ml * 0.32 / 0.95 + 0.9) * t + word.length * 0.14 / rate + 0.6;
   }
   return word.replace(/[^A-Za-z ]/g, '').length * 0.34 * t / rate + t * 0.45;
@@ -682,7 +687,7 @@ function speakTodayWrong() {
 }
 
 /* ================= 预览 / 选择单词 ================= */
-let pickDraft = {};   // 选词页内的临时选择（点"确定"才生效）
+let pickDraft = {};
 
 function openWordPicker() {
   loadStore(); loadPick();
@@ -706,7 +711,6 @@ function renderPickList() {
 
   if (!list.length) { $('pickList').innerHTML = '<div class="empty">没有匹配的单词</div>'; updatePickCount(); return; }
 
-  // 全册按单元分组，单元内保持课本顺序
   let html = '';
   if (all) {
     const groups = {};
@@ -779,7 +783,7 @@ function renderAllWords() {
     </div>`).join('');
 }
 
-/* ================= 字母键盘（避免 iOS 自动纠错） ================= */
+/* ================= 字母键盘 ================= */
 $('keypad').innerHTML = 'abcdefghijklmnopqrstuvwxyz'.split('').map(c => `<button data-k="${c}">${c}</button>`).join('')
   + `<button data-k="BACK">⌫</button><button data-k="SPACE">␣</button><button data-k="OK">✓</button>`;
 $('keypad').addEventListener('click', e => {
