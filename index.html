@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="单词听写">
+<link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%232563eb'/><text x='50' y='68' font-size='56' text-anchor='middle' fill='white' font-family='-apple-system'>Aa</text></svg>">
+<title>单词听写 · 人教版七上</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    background: #f2f2f7;
+    color: #1c1c1e;
+    padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
+    padding-top: calc(env(safe-area-inset-top) + 12px);
+    min-height: 100vh;
+  }
+  h1 { font-size: 20px; margin: 4px 0 16px; text-align: center; font-weight: 600; }
+  .card {
+    background: #fff; border-radius: 14px; padding: 16px;
+    margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  }
+  label { font-size: 13px; color: #6b6b70; display: block; margin-bottom: 6px; }
+  select, input[type=text], input[type=number] {
+    width: 100%; padding: 12px; font-size: 16px;
+    border: 1.5px solid #d1d1d6; border-radius: 10px;
+    background: #fff; color: #1c1c1e; outline: none;
+    -webkit-appearance: none;
+  }
+  select { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'><path d='M1 1l5 5 5-5' stroke='%236b6b70' fill='none' stroke-width='1.5'/></svg>"); background-repeat: no-repeat; background-position: right 12px center; }
+  select:focus, input:focus { border-color: #2563eb; }
+  .row { display: flex; gap: 10px; }
+  .row > div { flex: 1; }
+  button {
+    border: none; border-radius: 12px; font-size: 16px; font-weight: 600;
+    padding: 14px; width: 100%; cursor: pointer;
+    font-family: inherit;
+  }
+  .primary { background: #2563eb; color: #fff; }
+  .primary:active { background: #1d4ed8; }
+  .secondary { background: #e5e5ea; color: #1c1c1e; }
+  .secondary:active { background: #d1d1d6; }
+  .danger { background: #ff3b30; color: #fff; }
+  .hidden { display: none; }
+  #hint { font-size: 15px; color: #6b6b70; margin: 10px 0 14px; min-height: 20px; text-align: center; }
+  #hint b { color: #1c1c1e; font-size: 17px; }
+  .progress { font-size: 13px; color: #8e8e93; text-align: center; margin-bottom: 8px; }
+  #feedback { text-align: center; font-size: 17px; font-weight: 600; margin: 12px 0; min-height: 24px; }
+  .ok { color: #34c759; }
+  .bad { color: #ff3b30; }
+  .correct-word { font-size: 15px; color: #8e8e93; margin-top: 4px; }
+  .wrong-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #f2f2f7; }
+  .wrong-item:last-child { border-bottom: none; }
+  .wrong-item .w { font-weight: 600; font-size: 16px; }
+  .wrong-item .m { font-size: 13px; color: #8e8e93; }
+  .wrong-item button { width: auto; padding: 6px 12px; font-size: 13px; background: #e5e5ea; border-radius: 8px; font-weight: 500; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+  .tabs button { background: #e5e5ea; color: #1c1c1e; padding: 10px; border-radius: 10px; font-size: 14px; font-weight: 500; }
+  .tabs button.active { background: #2563eb; color: #fff; }
+  .empty { text-align: center; color: #8e8e93; font-size: 14px; padding: 20px 0; }
+  .tip { font-size: 12px; color: #8e8e93; margin-top: 8px; line-height: 1.5; }
+  .stat { display: flex; gap: 10px; text-align: center; margin-bottom: 14px; }
+  .stat div { flex: 1; background: #fff; border-radius: 12px; padding: 12px 6px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .stat .n { font-size: 22px; font-weight: 700; color: #2563eb; }
+  .stat .l { font-size: 12px; color: #8e8e93; margin-top: 2px; }
+</style>
+</head>
+<body>
+
+<h1>📝 单词听写 · 人教版七上</h1>
+
+<div id="setupView">
+  <div class="card">
+    <label>选择单元</label>
+    <select id="unitSel"></select>
+    <label style="margin-top:14px;">模式</label>
+    <select id="modeSel">
+      <option value="normal">顺序听写</option>
+      <option value="shuffle">随机打乱</option>
+      <option value="wrong">只听写错词本</option>
+    </select>
+  </div>
+  <div class="card">
+    <label>每词朗读遍数：<span id="repeatVal">2</span> 遍</label>
+    <input type="range" id="repeat" min="1" max="3" step="1" value="2" style="width:100%;">
+    <label style="margin-top:14px;">朗读语速：<span id="rateVal">0.85</span></label>
+    <input type="range" id="rate" min="0.6" max="1.2" step="0.05" value="0.85" style="width:100%;">
+    <div class="row" style="margin-top:14px;">
+      <div>
+        <label>词间隔(秒)</label>
+        <input type="number" id="gap" value="5" min="2" max="20">
+      </div>
+      <div>
+        <label>发音口音</label>
+        <select id="accent">
+          <option value="en-US">美式</option>
+          <option value="en-GB">英式</option>
+        </select>
+      </div>
+    </div>
+    <p class="tip">💡 首次使用请先点一次「开始听写」激活语音（iOS 限制）。听到单词后在下方输入框拼写，回车或点「下一词」。</p>
+  </div>
+  <button class="primary" onclick="startDictation()">开始听写</button>
+  <div style="height:12px"></div>
+  <button class="secondary" onclick="showWrongBook()">查看错词本 (<span id="wrongCount">0</span>)</button>
+</div>
+
+<div id="runView" class="hidden">
+  <div class="progress" id="progress"></div>
+  <div class="card" style="text-align:center;">
+    <div id="hint"></div>
+    <input type="text" id="answer" placeholder="在这里拼写…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <div id="feedback"></div>
+    <div id="correctBox" class="correct-word hidden"></div>
+    <div class="row" style="margin-top:12px;">
+      <button class="secondary" onclick="replay()">重听</button>
+      <button class="primary" onclick="nextOrCheck()">下一词</button>
+    </div>
+    <div style="height:10px"></div>
+    <button class="secondary" style="font-size:14px;padding:10px;" onclick="quitRun()">退出听写</button>
+  </div>
+</div>
+
+<div id="wrongView" class="hidden">
+  <div class="tabs">
+    <button onclick="showSetup()">← 返回</button>
+    <button class="active">错词本</button>
+  </div>
+  <div class="stat">
+    <div><div class="n" id="statTotal">0</div><div class="l">累计错词</div></div>
+    <div><div class="n" id="statUnit">0</div><div class="l">本单元错词</div></div>
+  </div>
+  <div class="card">
+    <div id="wrongList"></div>
+  </div>
+  <button class="secondary" onclick="clearWrong()">清空错词本</button>
+</div>
+
+<script>
+let allWords = [];
+let queue = [], idx = 0, wrongSet = {};
+const WRONG_KEY = 'dictation_wrong_v1';
+const UNIT_KEY = 'dictation_unit_v1';
+
+const $ = id => document.getElementById(id);
+
+function loadWrong() { try { wrongSet = JSON.parse(localStorage.getItem(WRONG_KEY) || '{}'); } catch(e){ wrongSet = {}; } }
+function saveWrong() { localStorage.setItem(WRONG_KEY, JSON.stringify(wrongSet)); }
+function wrongCount() { return Object.keys(wrongSet).length; }
+
+async function loadWords() {
+  const res = await fetch('words.json');
+  allWords = await res.json();
+  const units = [...new Set(allWords.map(w => w.unit))];
+  $('unitSel').innerHTML = units.map(u => `<option value="${u}">${u}</option>`).join('');
+  const saved = localStorage.getItem(UNIT_KEY);
+  if (saved && units.includes(saved)) $('unitSel').value = saved;
+  $('wrongCount').textContent = wrongCount();
+}
+
+let voices = [];
+function loadVoices() { voices = speechSynthesis.getVoices(); }
+speechSynthesis.onvoiceschanged = loadVoices;
+loadVoices();
+
+function pickVoice(lang) {
+  if (!voices.length) loadVoices();
+  return voices.find(v => v.lang === lang && /Samantha|Google|Ava|Alex/i.test(v.name))
+      || voices.find(v => v.lang === lang)
+      || voices.find(v => v.lang.startsWith(lang.slice(0,2)));
+}
+
+function speak(text, lang, rate, onend) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  u.rate = rate;
+  const v = pickVoice(lang);
+  if (v) u.voice = v;
+  if (onend) u.onend = onend;
+  speechSynthesis.speak(u);
+}
+
+function speakWord(word, times, then) {
+  const lang = $('accent').value;
+  const rate = parseFloat($('rate').value);
+  let n = 0;
+  const say = () => {
+    if (n >= times) { if (then) setTimeout(then, parseFloat($('gap').value) * 1000); return; }
+    n++;
+    speak(word, lang, rate, () => setTimeout(say, 350));
+  };
+  say();
+}
+
+function show(id) {
+  ['setupView','runView','wrongView'].forEach(v => $(v).classList.toggle('hidden', v !== id));
+}
+function showSetup() { speechSynthesis.cancel(); loadWords(); show('setupView'); }
+
+function startDictation() {
+  const unit = $('unitSel').value;
+  localStorage.setItem(UNIT_KEY, unit);
+  const mode = $('modeSel').value;
+  let list;
+  if (mode === 'wrong') {
+    list = allWords.filter(w => w.unit === unit && wrongSet[w.word]);
+    if (!list.length) { alert('这个单元还没有错词，先做一遍吧～'); return; }
+  } else {
+    list = allWords.filter(w => w.unit === unit);
+    if (mode === 'shuffle') list = [...list].sort(() => Math.random() - 0.5);
+  }
+  queue = list;
+  idx = 0;
+  show('runView');
+  $('answer').value = '';
+  $('feedback').textContent = '';
+  $('feedback').className = '';
+  $('correctBox').classList.add('hidden');
+  speakWord(queue[0].word, parseInt($('repeat').value), null);
+  updateRunUI();
+}
+
+function updateRunUI() {
+  $('progress').textContent = `${idx + 1} / ${queue.length}`;
+  $('hint').innerHTML = `释义：<b>${queue[idx].meaning}</b>`;
+}
+
+function replay() {
+  if (idx >= queue.length) return;
+  speakWord(queue[idx].word, parseInt($('repeat').value), null);
+}
+
+function markWrong(w) {
+  wrongSet[w.word] = { word: w.word, meaning: w.meaning, unit: w.unit, ts: Date.now() };
+  saveWrong();
+  $('wrongCount').textContent = wrongCount();
+}
+
+function checkAnswer() {
+  const input = $('answer').value.trim().toLowerCase().replace(/\s+/g, ' ');
+  const correct = queue[idx].word.toLowerCase();
+  const fb = $('feedback');
+  const box = $('correctBox');
+  if (!input) return false;
+  if (input === correct) {
+    fb.textContent = '✅ 正确';
+    fb.className = 'ok';
+    box.classList.add('hidden');
+    return true;
+  } else {
+    fb.textContent = '❌ 再试一次';
+    fb.className = 'bad';
+    markWrong(queue[idx]);
+    box.textContent = `正确拼写：${queue[idx].word}  ${queue[idx].phonetic}`;
+    box.classList.remove('hidden');
+    return false;
+  }
+}
+
+function nextOrCheck() {
+  if (idx >= queue.length) { showSetup(); return; }
+  const done = checkAnswer();
+  if (done) {
+    idx++;
+    $('feedback').textContent = '';
+    $('answer').value = '';
+    $('correctBox').classList.add('hidden');
+    if (idx >= queue.length) {
+      $('progress').textContent = '🎉 完成';
+      $('hint').innerHTML = '<b>本轮听写结束</b>';
+      $('feedback').textContent = `共 ${queue.length} 词，错词本现有 ${wrongCount()} 词`;
+      $('feedback').className = 'ok';
+      $('answer').classList.add('hidden');
+      speak('听写完成', $('accent').value, 0.9);
+      setTimeout(() => { $('answer').classList.remove('hidden'); showSetup(); }, 2200);
+      return;
+    }
+    updateRunUI();
+    setTimeout(() => speakWord(queue[idx].word, parseInt($('repeat').value), null), 400);
+  } else {
+    $('answer').select();
+  }
+}
+
+function quitRun() { speechSynthesis.cancel(); showSetup(); }
+
+$('answer').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); nextOrCheck(); }
+});
+
+function showWrongBook() {
+  loadWrong();
+  const unit = $('unitSel').value;
+  const list = Object.values(wrongSet).sort((a,b) => (a.unit+b.word).localeCompare(b.unit+b.word));
+  const inUnit = list.filter(w => w.unit === unit);
+  $('statTotal').textContent = list.length;
+  $('statUnit').textContent = inUnit.length;
+  const show = inUnit.length ? inUnit : list;
+  $('wrongList').innerHTML = show.length ? show.map(w => `
+    <div class="wrong-item">
+      <div>
+        <div class="w">${w.word}</div>
+        <div class="m">${w.meaning} · ${w.unit}</div>
+      </div>
+      <button onclick="speak('${w.word.replace(/'/g,"\\'")}', '${$('accent').value}', 0.85)">🔊</button>
+    </div>`).join('')
+    : '<div class="empty">还没有错词，继续保持！</div>';
+  show('wrongView');
+}
+
+function clearWrong() {
+  if (!confirm('确定清空所有错词？')) return;
+  wrongSet = {};
+  saveWrong();
+  $('wrongCount').textContent = 0;
+  showWrongBook();
+}
+
+$('repeat').addEventListener('input', e => $('repeatVal').textContent = e.target.value);
+$('rate').addEventListener('input', e => $('rateVal').textContent = e.target.value);
+
+loadWords();
+</script>
+</body>
+</html>
