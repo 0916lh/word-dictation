@@ -177,7 +177,8 @@
   <div class="bar"><i id="barFill"></i></div>
   <div class="card" style="text-align:center;">
     <div class="qhint" id="hint"></div>
-    <input type="text" id="answer" placeholder="拼写…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <!-- ★ 修复：添加 inputmode="text" enterkeyhint="done" 阻止空格变确认 -->
+    <input type="text" id="answer" placeholder="拼写…" inputmode="text" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
     <div class="travel" id="travel"></div>
     <div id="feedback"></div>
     <div class="correct-word" id="correctBox"></div>
@@ -454,7 +455,6 @@ function testVoice() {
 }
 
 /* ================= 流程 ================= */
-// ★ 新增：等待确认进入下一词的状态
 let pendingNext = false;
 
 function show(id) { ['setupView','runView','doneView','wrongView','allView','pickView'].forEach(v => $(v).classList.toggle('hidden', v !== id)); window.scrollTo(0, 0); }
@@ -566,15 +566,7 @@ function replay() {
 
 function mainAction() {
   if (!queue[idx]) return showSetup();
-
-  // ★ 如果处于等待确认状态，执行真正的下一词
-  if (pendingNext) {
-    pendingNext = false;
-    idx++;
-    nextWord(false);
-    return;
-  }
-
+  if (pendingNext) { pendingNext = false; idx++; nextWord(false); return; }
   if (waitUntil && Date.now() < waitUntil) { revealAnswer(); return; }
   revealAnswer();
 }
@@ -589,27 +581,19 @@ function revealAnswer() {
   o.tries++;
 
   if (input && input === correct) {
-    // 拼写正确 → 直接标记为正确，按钮变为"下一词"
     o.state = 'right';
     fb.textContent = '✅ 正确'; fb.className = 'ok';
     box.textContent = ''; $('answer').className = 'good';
     bumpMastery(o.w.word, 1);
     $('mainBtn').textContent = idx === queue.length - 1 ? '查看结果' : '下一词';
   } else {
-    // ★ 拼写错误或空白 → 展示结果 + 拼读 + 进入等待确认状态
     o.state = 'wrong';
     fb.textContent = input ? '❌ 写错了' : '⏭ 跳过'; fb.className = 'bad';
     box.innerHTML = `正确：<b>${o.w.word}</b> ${o.w.phonetic || ''} ${o.w.meaning}`;
     $('answer').className = 'badAni';
     markWrong(o.w);
     bumpMastery(o.w.word, -1);
-
-    // 拼读当前单词
-    if ($('spellOut').checked) {
-      spellOut(o.w.word);
-    }
-
-    // ★ 进入等待确认状态，按钮变为"确认下一词"
+    if ($('spellOut').checked) { spellOut(o.w.word); }
     pendingNext = true;
     $('mainBtn').textContent = '✓ 确认下一词';
     $('travel').textContent = '📖 请记忆正确拼写，然后点上方按钮继续';
@@ -634,22 +618,49 @@ function markWrong(w) {
   wrongSet[w.word] = e; saveWrong();
 }
 
+/* ================= 键盘事件（修复空格键） ================= */
 document.addEventListener('keydown', e => {
   if ($('runView').classList.contains('hidden')) return;
-  if (e.key === 'Enter' || e.key === ' ') {
+  const el = $('answer');
+
+  // ★ 修复：空格键强制插入空格，阻止系统默认"确认"行为
+  if (e.key === ' ' && document.activeElement === el && !el.readOnly) {
+    e.preventDefault();
+    const start = el.selectionStart, end = el.selectionEnd;
+    el.value = el.value.slice(0, start) + ' ' + el.value.slice(end);
+    el.selectionStart = el.selectionEnd = start + 1;
+    return;
+  }
+
+  if (e.key === 'Enter') {
     e.preventDefault();
     if (pendingNext) { pendingNext = false; idx++; nextWord(false); }
     else if (revealReady()) { idx++; nextWord(false); }
     else revealAnswer();
   }
+  if (e.key === 'Backspace' && document.activeElement === el && !el.readOnly) {
+    e.preventDefault();
+    const start = el.selectionStart, end = el.selectionEnd;
+    if (start === end && start > 0) {
+      el.value = el.value.slice(0, start - 1) + el.value.slice(end);
+      el.selectionStart = el.selectionEnd = start - 1;
+    } else if (start !== end) {
+      el.value = el.value.slice(0, start) + el.value.slice(end);
+      el.selectionStart = el.selectionEnd = start;
+    }
+  }
+  else if (/^[a-zA-Z']$/.test(e.key) && document.activeElement === el && !el.readOnly) {
+    e.preventDefault();
+    const start = el.selectionStart, end = el.selectionEnd;
+    el.value = el.value.slice(0, start) + e.key.toLowerCase() + el.value.slice(end);
+    el.selectionStart = el.selectionEnd = start + 1;
+  }
 });
+
 function revealReady() { const o = queue[idx]; return o && (o.state === 'right' || $('answer').readOnly); }
 
 function quitRun() { flushSession(); stopSpeech(); pendingNext = false; showSetup(); }
-
-function flushSession() {
-  if (session.length) { saveLog(); session = []; }
-}
+function flushSession() { if (session.length) { saveLog(); session = []; } }
 
 /* ================= 结算 ================= */
 function finishRun() {
@@ -741,9 +752,7 @@ function openWordPicker() {
   $('pickSearch').value = '';
   const all = isAllBook();
   $('pickTitle').textContent = all ? '📚 全册单词（可跨单元多选）' : `📋 ${$('unitSel').value} 的单词`;
-  $('pickTip').textContent = all
-    ? '当前为全册模式，你可以跨单元勾选任意单词。'
-    : '勾选想听写的单词，也可切换到"全册"后再来跨单元选择。';
+  $('pickTip').textContent = all ? '当前为全册模式，你可以跨单元勾选任意单词。' : '勾选想听写的单词，也可切换到"全册"后再来跨单元选择。';
   renderPickList();
   show('pickView');
 }
@@ -753,21 +762,16 @@ function renderPickList() {
   const all = isAllBook();
   let list = all ? allWords : allWords.filter(w => w.unit === $('unitSel').value);
   if (kw) list = list.filter(w => w.word.toLowerCase().includes(kw) || (w.meaning || '').toLowerCase().includes(kw));
-
   if (!list.length) { $('pickList').innerHTML = '<div class="empty">没有匹配的单词</div>'; updatePickCount(); return; }
-
   let html = '';
   if (all) {
     const groups = {};
     list.forEach(w => { (groups[w.unit] = groups[w.unit] || []).push(w); });
     Object.keys(groups).forEach(u => {
-      html += `<div style="font-size:13px;color:#6b6b70;font-weight:600;margin:14px 0 4px;">${u}
-        <span style="color:#a1a1a6;font-weight:400;">（${groups[u].length}词）</span></div>`;
+      html += `<div style="font-size:13px;color:#6b6b70;font-weight:600;margin:14px 0 4px;">${u}<span style="color:#a1a1a6;font-weight:400;">（${groups[u].length}词）</span></div>`;
       html += groups[u].map(pickRow).join('');
     });
-  } else {
-    html = list.map(pickRow).join('');
-  }
+  } else { html = list.map(pickRow).join(''); }
   $('pickList').innerHTML = html;
   updatePickCount();
 }
@@ -778,12 +782,8 @@ function pickRow(w) {
   const wrong = wrongSet[w.word] ? '<span class="hot" style="color:#ff3b30;font-size:11px;margin-left:6px;">错</span>' : '';
   return `<label class="wrong-item" style="cursor:pointer;">
     <div style="min-width:0;display:flex;align-items:center;gap:10px;">
-      <input type="checkbox" ${on ? 'checked' : ''} onchange="togglePick('${k.replace(/'/g,"\\'")}', this.checked)"
-        style="width:18px;height:18px;flex-shrink:0;accent-color:#2563eb;">
-      <div style="min-width:0">
-        <div class="w" style="font-size:15px;">${w.word}${wrong}</div>
-        <div class="m">${w.phonetic || ''} ${(w.meaning || '').replace(/</g,'&lt;')}</div>
-      </div>
+      <input type="checkbox" ${on ? 'checked' : ''} onchange="togglePick('${k.replace(/'/g,"\\'")}', this.checked)" style="width:18px;height:18px;flex-shrink:0;accent-color:#2563eb;">
+      <div style="min-width:0"><div class="w" style="font-size:15px;">${w.word}${wrong}</div><div class="m">${w.phonetic || ''} ${(w.meaning || '').replace(/</g,'&lt;')}</div></div>
     </div>
     <button type="button" onclick="event.preventDefault();speak('${w.word.replace(/'/g,"\\'")}','${$('accent').value}',0.85)">🔊</button>
   </label>`;
@@ -795,18 +795,12 @@ function pickScopeWords() {
   if (kw) list = list.filter(w => w.word.toLowerCase().includes(kw) || (w.meaning || '').toLowerCase().includes(kw));
   return list;
 }
-
 function togglePick(k, on) { if (on) pickDraft[k] = true; else delete pickDraft[k]; updatePickCount(); }
 function pickAll() { pickScopeWords().forEach(w => pickDraft[w.word.toLowerCase()] = true); renderPickList(); }
 function pickClear() { pickDraft = {}; renderPickList(); }
 function updatePickCount() { $('pickCount').textContent = Object.keys(pickDraft).length; }
 
-function confirmPick() {
-  picked = Object.assign({}, pickDraft);
-  savePick();
-  renderSetupStats();
-  show('setupView');
-}
+function confirmPick() { picked = Object.assign({}, pickDraft); savePick(); renderSetupStats(); show('setupView'); }
 function backToSetupFromPick() { show('setupView'); renderSetupStats(); }
 
 /* ================= 全部单词 ================= */
@@ -816,10 +810,7 @@ function renderAllWords() {
   const list = u === ALL_KEY ? allWords : allWords.filter(w => w.unit === u);
   $('allList').innerHTML = list.map(w => `
     <div class="wrong-item">
-      <div style="min-width:0">
-        <div class="w">${w.word}${wrongSet[w.word] ? '<span class="hot">错</span>' : ''}</div>
-        <div class="m">${w.phonetic || ''} ${w.meaning || ''}</div>
-      </div>
+      <div style="min-width:0"><div class="w">${w.word}${wrongSet[w.word] ? '<span class="hot">错</span>' : ''}</div><div class="m">${w.phonetic || ''} ${w.meaning || ''}</div></div>
       <button onclick="speak('${w.word.replace(/'/g,"\\'")}','${$('accent').value}',0.85)">🔊</button>
     </div>`).join('');
 }
@@ -835,11 +826,6 @@ $('keypad').addEventListener('click', e => {
   else if (k === 'SPACE') el.value += ' ';
   else if (k === 'OK') { if (pendingNext) { pendingNext = false; idx++; nextWord(false); } else if (revealReady()) { idx++; nextWord(false); } else revealAnswer(); }
   else el.value += k;
-});
-document.addEventListener('keydown', e => {
-  if ($('runView').classList.contains('hidden')) return;
-  if (e.key === 'Backspace') { e.preventDefault(); $('answer').value = $('answer').value.slice(0, -1); }
-  else if (/^[a-zA-Z' ]$/.test(e.key) && !$('answer').readOnly) { e.preventDefault(); $('answer').value += e.key.toLowerCase(); }
 });
 
 /* ================= 配置 & 启动 ================= */
