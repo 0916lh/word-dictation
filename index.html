@@ -367,11 +367,15 @@ function updateStreak() {
   $('streak').textContent = streak;
 }
 
-/* ================= 语音 ================= */
+/* ================= 语音（修复版） ================= */
 let voices = [];
 function loadVoices() { voices = speechSynthesis.getVoices(); }
 speechSynthesis.onvoiceschanged = loadVoices;
 loadVoices();
+
+// ★ 修复：全局序列号，防止旧语音回调继续执行
+let currentSeqId = 0;
+let rehearsing = false;
 
 function pickVoice(lang) {
   if (!voices.length) loadVoices();
@@ -379,6 +383,7 @@ function pickVoice(lang) {
   return voices.find(v => v.lang === lang && /Samantha|Google|Ava|Alex|Daniel/i.test(v.name))
       || voices.find(v => v.lang === lang) || voices.find(v => v.lang.startsWith(lang.slice(0,2)));
 }
+
 function speak(text, lang, rate, onend) {
   if (!text) { onend && onend(); return false; }
   speechSynthesis.cancel();
@@ -392,37 +397,43 @@ function speak(text, lang, rate, onend) {
   setTimeout(done, Math.max(1200, text.length * (lang.startsWith('zh') ? 420 : 320) / (rate || 1) + 900));
   return true;
 }
+
 function saySequence(items, i) {
   i = i || 0;
+  // ★ 修复：捕获当前序列号
+  const seqId = currentSeqId;
   if (i >= items.length) return;
   const it = items[i];
-  speak(it.text, it.lang, it.rate, () => setTimeout(() => saySequence(items, i+1), it.gap || 250));
+  speak(it.text, it.lang, it.rate, () => {
+    // ★ 修复：如果序列号已变更，不再继续递归
+    if (seqId !== currentSeqId) return;
+    setTimeout(() => { if (seqId === currentSeqId) saySequence(items, i+1); }, it.gap || 250);
+  });
 }
-/* ★ 统一的中文释义清洗：去掉词性标注，只保留纯中文释义用于语音播报
-   覆盖：开头词性(n./v./adj./vi./vt./modal v.等)、多义项中间词性(；v.)、
-   括号内纯词性标注((n.)/(vi.))，同时保留括号里的中文补充说明 */
-function cleanMeaningForSpeech(m) {
-  if (!m) return '';
-  let s = String(m);
-  // 词性标记词表（长词在前，避免 vt. 被 v. 先截断）
-  const pos = 'modal v\\.|vi\\.|vt\\.|adj\\.|adv\\.|prep\\.|conj\\.|pron\\.|int\\.|num\\.|art\\.|abbr\\.|pl\\.|n\\.|v\\.';
-  // 1) 去掉括号内"纯词性"标注，如 (n.) (vi.) (modal v.)；保留含中文的括号
-  s = s.replace(new RegExp('[（(]\\s*(?:' + pos + ')\\s*[)）]', 'gi'), '');
-  // 2) 去掉开头及各分句分隔符后的词性标注，如 "n. 钥匙"、"；v. 锁上"、"；adj. 快乐的"
-  //    多义项之间保留统一的中文停顿符「、」，避免义项黏连（用普通捕获组，兼容旧版 Safari）
-  s = s.replace(new RegExp('(^|[；;、,，])\\s*(?:(?:' + pos + ')\\s*)+', 'gi'),
-    (_full, sep) => (sep ? '、' : ''));
-  // 3) 清理残留的多余空白、重复分隔符与孤立标点
-  s = s.replace(/[、，,]{2,}/g, '、').replace(/\s{2,}/g, ' ')
-      .replace(/^[；;、,，.。\s]+/, '').replace(/[；;、,，\s]+$/, '').trim();
-  return s;
+
+function stopSpeech() {
+  currentSeqId++; // ★ 修复：递增序列号，使所有旧回调失效
+  speechSynthesis.cancel();
+  rehearsing = false;
 }
-let rehearsing = false;
+
+// ★ 新增：清洗中文释义，只保留纯中文部分（复用之前的逻辑）
+function cleanMeaningForSpeech(meaning) {
+  if (!meaning) return '';
+  return meaning
+    .replace(/^(n\.|v\.|adj\.|adv\.|int\.|prep\.|conj\.|pron\.|vi\.|vt\.|modal\s+v\.|pl\.|abbr\.|art\.|num\.|interj\.)\s*/i, '')
+    .replace(/[（(]\s*(?:n\.|v\.|adj\.|adv\.|vi\.|vt\.|prep\.|conj\.|pron\.|int\.|modal\s+v\.|pl\.|abbr\.|art\.|num\.|interj\.)\s*[)）]/gi, '')
+    .replace(/;\s*(n\.|v\.|adj\.|adv\.|vi\.|vt\.|prep\.|conj\.|pron\.|int\.|modal\s+v\.|pl\.|abbr\.|art\.|num\.|interj\.)\s*/gi, '、')
+    .replace(/[；;]\s*/g, '、')
+    .replace(/[（(].*?[)）]/g, '')
+    .trim();
+}
+
 function speakItem(w) {
   const lang = $('accent').value, rate = parseFloat($('rate').value), times = parseInt($('repeat').value);
+  currentSeqId++; // ★ 修复：新语音序列开始，旧序列自动失效
   if ($('qType').value === 'zh') {
-    // ★ 只播报纯中文释义，去掉 n./v./adj. 等词性标注
-    const cleanMeaning = cleanMeaningForSpeech(w.meaning) || w.meaning;
+    const cleanMeaning = cleanMeaningForSpeech(w.meaning);
     const items = [];
     for (let i = 0; i < times; i++) items.push({ text: cleanMeaning, lang: 'zh-CN', rate: 0.95, gap: 350 });
     items.push({ text: w.word, lang: lang, rate: rate, gap: 0 });
@@ -434,16 +445,19 @@ function speakItem(w) {
     saySequence(items);
   }
 }
+
 function spellOut(word) {
   const clean = word.replace(/[^A-Za-z' ]/g, '');
   const letters = clean.includes(' ') ? clean : clean.split('').join(' ');
+  // ★ 修复：使用递增序列号，确保 spellOut 也能被 stopSpeech 取消
+  currentSeqId++;
   saySequence([{ text: letters, lang: $('accent').value, rate: 0.7, gap: 300 },
                { text: word, lang: $('accent').value, rate: 0.8, gap: 0 }]);
 }
-function stopSpeech() { speechSynthesis.cancel(); rehearsing = false; }
 
 function testVoice() {
   $('silentWarn').classList.add('hidden');
+  currentSeqId++;
   let ok = false;
   const t = setTimeout(() => { if (!ok) $('silentWarn').classList.remove('hidden'); }, 1500);
   speak('Apple', $('accent').value, 0.85, () => { ok = true; clearTimeout(t); setTimeout(() => speak('苹果', 'zh-CN', 0.95), 300); });
@@ -502,7 +516,7 @@ function nextWord(first) {
   $('progress').textContent = `${idx + 1} / ${queue.length}`;
   const showZh = $('qType').value === 'zh';
   $('hint').innerHTML = showZh
-    ? `中文：${o.w.meaning.replace(/</g,'&lt;')}`
+    ? `中文：${cleanMeaningForSpeech(o.w.meaning).replace(/</g,'&lt;')}`
     : `释义：${o.w.meaning.replace(/</g,'&lt;')}<span class="phon">${o.w.phonetic || ''}</span>`;
   $('answer').value = ''; $('answer').className = ''; $('answer').readOnly = false;
   $('feedback').textContent = ''; $('feedback').className = '';
@@ -537,8 +551,8 @@ function speechSeconds(w) {
   const rate = parseFloat($('rate').value) || 0.85, t = parseInt($('repeat').value);
   const word = w.word || w;
   if ($('qType').value === 'zh') {
-    // ★ 用清洗后的纯中文释义长度估算语音时长，进度条更准确
-    const ml = (cleanMeaningForSpeech(w.meaning) || w.meaning || '').length;
+    const cleanMeaning = cleanMeaningForSpeech(w.meaning || '');
+    const ml = cleanMeaning.length;
     return (ml * 0.32 / 0.95 + 0.9) * t + word.length * 0.14 / rate + 0.6;
   }
   return word.replace(/[^A-Za-z ]/g, '').length * 0.34 * t / rate + t * 0.45;
@@ -555,11 +569,16 @@ function replay() {
   speakItem(o.w);
   setTimeout(scheduleAuto, 200);
 }
+
+// ★ 修复：标记是否需要拼读（延迟执行，避免与 nextWord 冲突）
+let pendingSpellWord = null;
+
 function mainAction() {
   if (!queue[idx]) return showSetup();
   if (waitUntil && Date.now() < waitUntil) { revealAnswer(); return; }
   revealAnswer();
 }
+
 function revealAnswer() {
   const o = queue[idx]; if (!o || o.state === 'right') return;
   clearAuto();
@@ -580,12 +599,51 @@ function revealAnswer() {
     $('answer').className = 'badAni';
     markWrong(o.w);
     bumpMastery(o.w.word, -1);
-    if ($('spellOut').checked) setTimeout(() => spellOut(o.w.word), input ? 500 : 0);
+    // ★ 修复：不再用 setTimeout 直接触发 spellOut，而是标记待拼读
+    // 等用户点击"下一词"进入 nextWord 时，stopSpeech 会先取消旧序列
+    // 然后在 nextWord 的 speakItem 之后，如果需要拼读再执行
+    if ($('spellOut').checked) {
+      pendingSpellWord = o.w.word;
+    }
   }
   session.push({ d: todayStr(), w: o.w.word, ok: o.state === 'right', t: Date.now() });
   $('mainBtn').textContent = idx === queue.length - 1 ? '查看结果' : '下一词';
   updateCountsBar(); updateCounts();
   if ($('showHint').checked) $('hint').classList.remove('hidden');
+}
+
+// ★ 修复：在 nextWord 中处理待拼读（在 speakItem 之后）
+const _origNextWord = nextWord;
+// 重写 nextWord 以插入拼读逻辑
+function nextWord(first) {
+  clearAuto();
+  // ★ 先执行拼读（如果有待拼读的单词，在播报新词之前）
+  if (pendingSpellWord && !first) {
+    const wordToSpell = pendingSpellWord;
+    pendingSpellWord = null;
+    spellOut(wordToSpell);
+    // 拼读完成后延迟再播报新词
+    setTimeout(() => _nextWordInner(first), 2500);
+    return;
+  }
+  _nextWordInner(first);
+}
+
+function _nextWordInner(first) {
+  if (idx >= queue.length) return finishRun();
+  const o = queue[idx];
+  $('progress').textContent = `${idx + 1} / ${queue.length}`;
+  const showZh = $('qType').value === 'zh';
+  $('hint').innerHTML = showZh
+    ? `中文：${cleanMeaningForSpeech(o.w.meaning).replace(/</g,'&lt;')}`
+    : `释义：${o.w.meaning.replace(/</g,'&lt;')}<span class="phon">${o.w.phonetic || ''}</span>`;
+  $('answer').value = ''; $('answer').className = ''; $('answer').readOnly = false;
+  $('feedback').textContent = ''; $('feedback').className = '';
+  $('correctBox').textContent = ''; $('travel').textContent = '';
+  $('mainBtn').textContent = first ? '我写好了，下一个' : '下一词';
+  updateCountsBar();
+  speakItem(o.w);
+  scheduleAuto();
 }
 
 function bumpMastery(word, delta) {
@@ -602,9 +660,6 @@ function markWrong(w) {
   wrongSet[w.word] = e; saveWrong();
 }
 
-function nextWordBtn() {
-  if (revealReady()) { idx++; nextWord(); }
-}
 document.addEventListener('keydown', e => {
   if ($('runView').classList.contains('hidden')) return;
   if (e.key === 'Enter' || e.key === ' ') {
@@ -616,7 +671,7 @@ function revealReady() { const o = queue[idx]; return o && (o.state === 'right' 
 $('mainBtn').addEventListener('click', () => {
   if (revealReady()) { idx++; nextWord(); } else revealAnswer();
 });
-function quitRun() { flushSession(); stopSpeech(); showSetup(); }
+function quitRun() { flushSession(); stopSpeech(); pendingSpellWord = null; showSetup(); }
 
 function flushSession() {
   if (session.length) { saveLog(); session = []; }
@@ -696,8 +751,10 @@ function exportWrong() {
 function speakTodayWrong() {
   const list = Object.values(wrongSet).filter(w => new Date(w.ts).toDateString() === new Date().toDateString());
   if (!list.length) return alert('今天还没有错词 👍');
-  saySequence(list.flatMap(w => [{ text: w.word, lang: $('accent').value, rate: 0.85, gap: 300 },
-                                 { text: cleanMeaningForSpeech(w.meaning) || w.meaning, lang: 'zh-CN', rate: 0.95, gap: 700 }]));
+  const items = list.flatMap(w => [{ text: cleanMeaningForSpeech(w.meaning) || w.word, lang: 'zh-CN', rate: 0.95, gap: 700 },
+                                   { text: w.word, lang: $('accent').value, rate: 0.85, gap: 300 }]);
+  currentSeqId++;
+  saySequence(items);
 }
 
 /* ================= 预览 / 选择单词 ================= */
