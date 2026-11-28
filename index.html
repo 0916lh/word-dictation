@@ -455,6 +455,7 @@ function testVoice() {
 
 /* ================= 流程 ================= */
 let pendingNext = false;
+let revealLockUntil = 0; // ★ 揭晓锁：防止同一次点击被重复派发而跳过拼读
 function show(id) { ['setupView','runView','doneView','wrongView','allView','pickView'].forEach(v => $(v).classList.toggle('hidden', v !== id)); window.scrollTo(0, 0); }
 function showSetup() { stopSpeech(); pendingNext = false; loadWords(); loadStore(); updateCounts(); show('setupView'); }
 
@@ -501,6 +502,8 @@ function clearAuto() { clearTimeout(autoTimer); waitUntil = 0; $('barFill').clas
 function nextWord(first) {
   clearAuto();
   pendingNext = false;
+  revealLockUntil = 0; // ★ 新词开始，解除揭晓锁
+  speechSynthesis.cancel(); // ★ 打断可能仍在播放的逐字母拼读
   if (idx >= queue.length) return finishRun();
   const o = queue[idx];
   $('progress').textContent = `${idx + 1} / ${queue.length}`;
@@ -561,6 +564,10 @@ function replay() {
 }
 function mainAction() {
   if (!queue[idx]) return showSetup();
+  // ★ 刚揭晓答案（含开始拼读）的短时间内，忽略同一次点击被重复派发的第二次调用，
+  //   否则 iOS 上"点按钮→按钮保留焦点→再派发一次"会立刻把 pendingNext 消费掉，
+  //   导致拼读刚起步就被跳走，表现为"没拼读就直接下一词"。
+  if (Date.now() < revealLockUntil) return;
   // 已揭晓答案后：第二次点击，真正进入下一词
   if (pendingNext) { pendingNext = false; idx++; nextWord(false); return; }
   // 书写时间未到也允许提前揭晓答案
@@ -568,6 +575,7 @@ function mainAction() {
 }
 function revealAnswer() {
   const o = queue[idx]; if (!o || o.state === 'right') return;
+  revealLockUntil = Date.now() + 900; // ★ 锁住重复触发，给拼读留出启动时间
   clearAuto();
   const input = $('answer').value.trim().toLowerCase().replace(/\s+/g, ' ');
   const correct = o.w.word.toLowerCase().replace(/\s+/g, ' ');
